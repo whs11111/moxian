@@ -16,6 +16,8 @@ interface Transform extends Point {
   rotation: number
   scaleX: number
   scaleY: number
+  skewX?: number
+  skewY?: number
 }
 
 export type Shape = Transform & (
@@ -108,6 +110,8 @@ function isShape(value: unknown): value is LegacyShape & { layerId?: unknown } {
   if (!isRecord(value) || !isId(value.id)) return false
   if (!isNumber(value.x, -1e7, 1e7) || !isNumber(value.y, -1e7, 1e7)) return false
   if (!isNumber(value.rotation, -1e6, 1e6) || !isNumber(value.scaleX, 0.000001, 1e6) || !isNumber(value.scaleY, 0.000001, 1e6)) return false
+  if ((value.skewX !== undefined && !isNumber(value.skewX, -1e6, 1e6)) ||
+      (value.skewY !== undefined && !isNumber(value.skewY, -1e6, 1e6))) return false
   if (value.kind === 'text') {
     return typeof value.text === 'string' && value.text.length <= 5000 && value.text.trim().length > 0 &&
       isColor(value.fill) && typeof value.fontFamily === 'string' && fonts.includes(value.fontFamily) &&

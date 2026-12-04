@@ -13,7 +13,7 @@ function svgElement(name: string, attributes: Record<string, string | number> = 
 
 function svgShape(shape: Shape) {
   const { x, y, rotation, scaleX, scaleY } = shape
-  const transform = `translate(${x} ${y}) rotate(${rotation}) scale(${scaleX} ${scaleY})`
+  const transform = `translate(${x} ${y}) rotate(${rotation}) matrix(1 ${shape.skewY ?? 0} ${shape.skewX ?? 0} 1 0 0) scale(${scaleX} ${scaleY})`
   if (shape.kind === 'text') {
     const { fill, fontFamily, fontSize, text } = shape
     const element = svgElement('text', {

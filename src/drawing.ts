@@ -5,7 +5,7 @@ export const textLineHeight = 1.25
 
 export function shapeAttrs(shape: Shape) {
   const { id, x, y, rotation, scaleX, scaleY, kind } = shape
-  const base = { id, x, y, rotation, scaleX, scaleY, name: 'object' }
+  const base = { id, x, y, rotation, scaleX, scaleY, skewX: shape.skewX ?? 0, skewY: shape.skewY ?? 0, name: 'object' }
   if (kind === 'text') {
     const { text, fontFamily, fontSize, fill } = shape
     return { ...base, text, fontFamily, fontSize, fill, lineHeight: textLineHeight }

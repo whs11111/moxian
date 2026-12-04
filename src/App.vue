@@ -3,11 +3,12 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import {
   ArrowDownToLine, ArrowUpRight, ChevronDown, Circle, Copy, FilePlus2, FolderOpen,
   Hand, Layers2, Magnet, Maximize, Minus, MousePointer2, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Redo2, Slash, Square,
-  Trash2, Type, Undo2, X,
+  Settings2, Trash2, Type, Undo2, X,
 } from 'lucide-vue-next'
 import CanvasView from './CanvasView.vue'
 import ColorField from './ColorField.vue'
 import LayerPanel from './LayerPanel.vue'
+import { snapSettings } from './preferences'
 import { exportImage, type ImageFormat } from './exportImage'
 import { blankProject, clamp, fontNames, fonts, newLayer, parseProject, shapeNames, type Layer, type Point, type Project, type Shape, type Tool } from './project'
 
@@ -39,8 +40,9 @@ const future = shallowRef<Project[]>([])
 const selectedId = ref<string | null>(null)
 const activeLayerId = ref(project.value.layers[0].id)
 const fileMenu = ref<HTMLDetailsElement>()
+const snapMenu = ref<HTMLDetailsElement>()
 const cursorPosition = shallowRef<Point | null>(null)
-const snap = ref(true)
+const snap = snapSettings
 const layersCollapsed = ref(false)
 const tool = ref<Tool>('select')
 const file = ref<ProjectFile | null>(null)
@@ -52,6 +54,7 @@ const messageIsError = ref(false)
 const copied = shallowRef<Shape>()
 let messageTimer: ReturnType<typeof setTimeout>
 let pasteCount = 0
+let colorEditStart: Project | undefined
 
 const activeLayer = computed(() => project.value.layers.find((layer) => layer.id === activeLayerId.value) ?? project.value.layers.at(-1)!)
 const editableLayers = computed(() => project.value.layers.filter((layer) => layer.visible && !layer.locked))
@@ -79,9 +82,19 @@ function notify(value: string, error = false) {
 }
 
 function commit(next: Project) {
-  past.value = [...past.value.slice(-59), project.value]
+  if (!colorEditStart) past.value = [...past.value.slice(-59), project.value]
   future.value = []
   restore(next)
+}
+
+function beginColorEdit() {
+  colorEditStart ??= project.value
+}
+
+function endColorEdit() {
+  const start = colorEditStart
+  colorEditStart = undefined
+  if (start && start !== project.value) past.value = [...past.value.slice(-59), start]
 }
 
 function select(id: string | null) {
@@ -166,7 +179,8 @@ function updateSelected(fields: Record<string, number | string>) {
   if (!selected.value) return
   const object = selected.value
   if (Object.entries(fields).every(([key, value]) => object[key as keyof Shape] === value)) return
-  update({ ...object, ...fields })
+  const fontTransform = object.kind === 'text' && 'fontSize' in fields ? { scaleX: 1, scaleY: 1, skewX: 0, skewY: 0 } : {}
+  update({ ...object, ...fields, ...fontTransform })
 }
 
 function updateNumber(event: Event, key: string, previous: number, min: number, max: number, whole = false) {
@@ -220,6 +234,7 @@ function restore(snapshot: Project) {
 }
 
 function undo() {
+  endColorEdit()
   canvas.value?.finishEditing()
   const previous = past.value.at(-1)
   if (!previous) return
@@ -229,6 +244,7 @@ function undo() {
 }
 
 function redo() {
+  endColorEdit()
   canvas.value?.finishEditing()
   const next = future.value.at(-1)
   if (!next) return
@@ -283,6 +299,7 @@ async function exportToFile(format: ImageFormat) {
 }
 
 async function fileAction(action: 'open' | 'new' | 'save' | 'saveAs' | 'close') {
+  endColorEdit()
   if (fileMenu.value) fileMenu.value.open = false
   if (busy.value) return
   canvas.value?.finishEditing()
@@ -323,11 +340,16 @@ function adjustZoom(factor: number) {
 
 function closeMenu(event: PointerEvent) {
   if (fileMenu.value && !fileMenu.value.contains(event.target as Node)) fileMenu.value.open = false
+  if (snapMenu.value && !snapMenu.value.contains(event.target as Node)) snapMenu.value.open = false
 }
 
 function onKeyDown(event: KeyboardEvent) {
   if (event.isComposing || busy.value) return
   const key = event.key.toLowerCase()
+  if (key === 'escape' && snapMenu.value?.open) {
+    snapMenu.value.open = false
+    return
+  }
   if (key === 'escape' && fileMenu.value?.open) {
     fileMenu.value.open = false
     fileMenu.value.querySelector('summary')?.focus()
@@ -361,6 +383,13 @@ function onKeyDown(event: KeyboardEvent) {
     return
   }
   if (event.altKey) return
+  const direction = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[key]
+  if (direction && selected.value && !showHelp.value && !fileMenu.value?.open) {
+    event.preventDefault()
+    const step = event.shiftKey ? 10 : 1
+    updateSelected({ x: selected.value.x + direction[0] * step, y: selected.value.y + direction[1] * step })
+    return
+  }
   const nextTool = tools.find((item) => item.key.toLowerCase() === key)
   if (nextTool) chooseTool(nextTool.id)
   if (key === 'escape') {
@@ -416,7 +445,19 @@ onBeforeUnmount(() => {
         <span v-if="dirty" class="dirty-dot" title="有未保存的更改"></span>
       </div>
       <div class="command-group output-tools">
-        <button class="command snap-button" :aria-pressed="snap" title="拖动时吸附到画布和对象；按住 Alt 临时关闭" @click="snap = !snap"><Magnet :size="14" />吸附</button>
+        <button class="command snap-button" :aria-pressed="snap.enabled" title="吸附总开关；按住 Alt 临时跳过" @click="snap.enabled = !snap.enabled"><Magnet :size="14" />吸附</button>
+        <details ref="snapMenu" class="snap-settings">
+          <summary class="icon-button" aria-label="吸附设置" title="吸附设置"><Settings2 :size="14" /></summary>
+          <div class="snap-settings-panel">
+            <strong>吸附设置</strong>
+            <label><input v-model="snap.enabled" type="checkbox" />启用吸附</label>
+            <label><input v-model="snap.alignment" type="checkbox" />对象与画布对齐</label>
+            <label><input v-model="snap.lineDirection" type="checkbox" />Shift 约束水平 / 垂直直线</label>
+            <label><input v-model="snap.rotation" type="checkbox" />旋转吸附到 0° / 90° / 180° / 270°</label>
+            <label class="snap-distance">对齐距离<input v-model.number="snap.distance" type="range" min="1" max="8" step="1" aria-label="对齐吸附距离" /><span>{{ snap.distance }}px</span></label>
+            <small>按住 Alt 临时跳过吸附，设置自动保留。</small>
+          </div>
+        </details>
         <button class="command export-button" :disabled="busy" title="导出 PNG" aria-label="导出 PNG" @click="exportToFile('png')">导出 PNG</button>
         <button class="command export-button" :disabled="busy" title="导出 SVG" aria-label="导出 SVG" @click="exportToFile('svg')">导出 SVG</button>
       </div>
@@ -524,16 +565,16 @@ onBeforeUnmount(() => {
               </select>
             </label>
             <label class="stacked-field"><span class="field-label">字号</span><div class="number-field"><input type="number" aria-label="字号" min="6" max="200" :value="selected.fontSize" @change="updateNumber($event, 'fontSize', selected.fontSize, 6, 200, true)" /><span>px</span></div></label>
-            <ColorField label="文字颜色" :value="selected.fill" palette @change="updateSelected({ fill: $event })" />
+            <ColorField @begin="beginColorEdit" @end="endColorEdit" label="文字颜色" :value="selected.fill" palette @change="updateSelected({ fill: $event })" />
           </section>
           <template v-else>
           <section v-if="'fill' in selected" class="property-section">
             <h3>填充</h3>
-            <ColorField label="填充颜色" :value="selected.fill" palette @change="updateSelected({ fill: $event })" />
+            <ColorField @begin="beginColorEdit" @end="endColorEdit" label="填充颜色" :value="selected.fill" palette @change="updateSelected({ fill: $event })" />
           </section>
           <section class="property-section">
             <h3>描边</h3>
-            <ColorField label="描边颜色" :value="selected.stroke" :palette="!('fill' in selected)" @change="updateSelected({ stroke: $event })" />
+            <ColorField @begin="beginColorEdit" @end="endColorEdit" label="描边颜色" :value="selected.stroke" :palette="!('fill' in selected)" @change="updateSelected({ stroke: $event })" />
             <label class="stacked-field"><span class="field-label">线宽</span><div class="number-field"><input type="number" aria-label="线宽" min="1" max="40" :value="selected.strokeWidth" @change="updateNumber($event, 'strokeWidth', selected.strokeWidth, 1, 40, true)" /><span>px</span></div></label>
           </section>
           </template>
@@ -549,7 +590,7 @@ onBeforeUnmount(() => {
           </section>
           <section class="property-section">
             <h3>画布外观</h3>
-            <ColorField label="背景色" :value="project.background" palette @change="setBackground" />
+            <ColorField @begin="beginColorEdit" @end="endColorEdit" label="背景色" :value="project.background" palette @change="setBackground" />
           </section>
           <div class="inspector-hint"><MousePointer2 :size="15" /><span>选中图形后，可在此调整样式。</span></div>
         </template>
@@ -589,3 +630,4 @@ onBeforeUnmount(() => {
     </div>
   </div>
 </template>
+
