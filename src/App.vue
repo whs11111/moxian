@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import {
-  ArrowDownToLine, ArrowUpRight, ChevronDown, Circle, Copy, FilePlus2, FolderOpen,
+  ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, ArrowUpRight, ChevronDown, Circle, Copy, FilePlus2, FolderOpen,
   Hand, Layers2, Magnet, Maximize, Minus, MousePointer2, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Redo2, Slash, Square,
   Settings2, Trash2, Type, Undo2, X,
 } from 'lucide-vue-next'
@@ -62,6 +62,10 @@ const selected = computed(() => {
   const object = project.value.objects.find((item) => item.id === selectedId.value)
   return object && editableLayers.value.some((layer) => layer.id === object.layerId) ? object : undefined
 })
+const selectedLayerObjects = computed(() => project.value.objects.filter((object) => object.layerId === selected.value?.layerId))
+const selectedOrder = computed(() => selectedLayerObjects.value.findIndex((object) => object.id === selectedId.value))
+const canMoveForward = computed(() => selectedOrder.value >= 0 && selectedOrder.value < selectedLayerObjects.value.length - 1)
+const canMoveBackward = computed(() => selectedOrder.value > 0)
 const dirty = computed(() => project.value !== saved.value)
 const title = computed(() => file.value?.name.replace(/\.(moxian|json)$/i, '') || '未命名图稿')
 const selectedTool = computed(() => tools.find((item) => item.id === tool.value)!)
@@ -205,6 +209,23 @@ function remove() {
   if (!selected.value) return
   commit({ ...project.value, objects: project.value.objects.filter((object) => object.id !== selectedId.value) })
   select(null)
+}
+
+function arrangeObject(action: 'forward' | 'backward' | 'front' | 'back') {
+  const shape = selected.value
+  if (!shape) return
+  const ordered = [...selectedLayerObjects.value]
+  const index = selectedOrder.value
+  const targets = { forward: index + 1, backward: index - 1, front: ordered.length - 1, back: 0 }
+  const target = clamp(targets[action], 0, ordered.length - 1)
+  if (index < 0 || index === target) return
+  const [object] = ordered.splice(index, 1)
+  ordered.splice(target, 0, object)
+  const objects = [...project.value.objects]
+  const positions = objects.flatMap((item, position) => item.layerId === shape.layerId ? [position] : [])
+  positions.forEach((position, order) => { objects[position] = ordered[order] })
+  endColorEdit()
+  commit({ ...project.value, objects })
 }
 
 function copy() {
@@ -540,6 +561,16 @@ onBeforeUnmount(() => {
             <button class="icon-button" aria-label="复制对象" title="复制 (Ctrl+C)" @click="copy"><Copy :size="14" /></button>
             <button class="icon-button destructive" aria-label="删除对象" title="删除 (Delete)" @click="remove"><Trash2 :size="15" /></button>
           </div>
+
+          <section class="property-section" aria-label="对象叠放顺序">
+            <h3>排列</h3>
+            <div class="object-order-controls">
+              <button class="command" :disabled="!canMoveForward" title="在当前图层中上移一层" @click="arrangeObject('forward')"><ArrowUp :size="14" />上移一层</button>
+              <button class="command" :disabled="!canMoveBackward" title="在当前图层中下移一层" @click="arrangeObject('backward')"><ArrowDown :size="14" />下移一层</button>
+              <button class="command" :disabled="!canMoveForward" title="移到当前图层最前面" @click="arrangeObject('front')"><ArrowUpToLine :size="14" />置顶</button>
+              <button class="command" :disabled="!canMoveBackward" title="移到当前图层最后面" @click="arrangeObject('back')"><ArrowDownToLine :size="14" />置底</button>
+            </div>
+          </section>
 
           <section class="property-section">
             <h3>变换</h3>

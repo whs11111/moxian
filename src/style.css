@@ -217,6 +217,9 @@ kbd { font-family: inherit; font-size: 10px; font-weight: 500; line-height: 16px
 .object-heading strong { font-size: 11px; font-weight: 500; }
 .object-heading .icon-button { width: 23px; height: 24px; }
 .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.object-order-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.object-order-controls .command { justify-content: flex-start; border-color: var(--border); background: var(--bg-input); }
+.object-order-controls .command:hover:not(:disabled) { background: #30333A; }
 .stacked-field, .color-setting { display: grid; gap: 5px; min-width: 0; }
 .field-label { font-size: 10px; font-weight: 500; color: var(--muted); }
 .property-section > :not(:first-child) + :not(:first-child) { margin-top: 9px; }
