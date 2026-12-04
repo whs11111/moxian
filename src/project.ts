@@ -12,6 +12,7 @@ export type Point = { x: number; y: number }
 
 interface Transform extends Point {
   id: string
+  layerId: string
   rotation: number
   scaleX: number
   scaleY: number
@@ -25,11 +26,19 @@ export type Shape = Transform & (
 
 export interface Project {
   format: 'moxian'
-  version: 1
+  version: 2
   width: number
   height: number
   background: string
+  layers: Layer[]
   objects: Shape[]
+}
+
+export interface Layer {
+  id: string
+  name: string
+  visible: boolean
+  locked: boolean
 }
 
 export const fonts = ['Microsoft YaHei', 'SimSun', 'KaiTi', 'Arial', 'Georgia', 'Consolas']
@@ -37,11 +46,18 @@ export const fontNames = ['微软雅黑', '宋体', '楷体', 'Arial', 'Georgia'
 export const swatches = ['#27745D', '#175F56', '#314457', '#F5B570', '#E0A0A1', '#E9F3EB', '#FFFFFF', '#202D28']
 
 export function blankProject(): Project {
-  return { format: 'moxian', version: 1, width: 960, height: 600, background: '#FFFFFF', objects: [] }
+  return {
+    format: 'moxian', version: 2, width: 960, height: 600, background: '#FFFFFF',
+    layers: [newLayer('图层 1')], objects: [],
+  }
 }
 
-export function newShape(kind: ShapeKind, point: Point): Shape {
-  const base = { ...point, id: crypto.randomUUID(), rotation: 0, scaleX: 1, scaleY: 1 }
+export function newLayer(name: string): Layer {
+  return { id: crypto.randomUUID(), name, visible: true, locked: false }
+}
+
+export function newShape(kind: ShapeKind, point: Point, layerId: string): Shape {
+  const base = { ...point, id: crypto.randomUUID(), layerId, rotation: 0, scaleX: 1, scaleY: 1 }
   const stroke = '#27745D'
   const strokeWidth = 2
   switch (kind) {
@@ -54,6 +70,12 @@ export function newShape(kind: ShapeKind, point: Point): Shape {
     case 'text':
       return { ...base, kind, text: '', fontFamily: fonts[0], fontSize: 28, fill: '#202D28' }
   }
+}
+
+export function objectsByLayer(project: Project) {
+  const grouped = new Map(project.layers.map((layer) => [layer.id, [] as Shape[]]))
+  for (const object of project.objects) grouped.get(object.layerId)?.push(object)
+  return grouped
 }
 
 export function isPath(shape: Shape): shape is Extract<Shape, { points: number[] }> {
@@ -76,8 +98,14 @@ function isColor(value: unknown): value is string {
   return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)
 }
 
-function isShape(value: unknown): value is Shape {
-  if (!isRecord(value) || typeof value.id !== 'string' || !/^[a-zA-Z0-9-]{1,64}$/.test(value.id)) return false
+function isId(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-zA-Z0-9-]{1,64}$/.test(value)
+}
+
+type LegacyShape<T = Shape> = T extends Shape ? Omit<T, 'layerId'> : never
+
+function isShape(value: unknown): value is LegacyShape & { layerId?: unknown } {
+  if (!isRecord(value) || !isId(value.id)) return false
   if (!isNumber(value.x, -1e7, 1e7) || !isNumber(value.y, -1e7, 1e7)) return false
   if (!isNumber(value.rotation, -1e6, 1e6) || !isNumber(value.scaleX, 0.000001, 1e6) || !isNumber(value.scaleY, 0.000001, 1e6)) return false
   if (value.kind === 'text') {
@@ -97,21 +125,39 @@ function isShape(value: unknown): value is Shape {
   return false
 }
 
+function isLayer(value: unknown): value is Layer {
+  return isRecord(value) && isId(value.id) && typeof value.name === 'string' &&
+    value.name.trim().length > 0 && value.name.length <= 80 &&
+    typeof value.visible === 'boolean' && typeof value.locked === 'boolean'
+}
+
 export function parseProject(content: string): Project {
   const file: unknown = JSON.parse(content)
-  if (!isRecord(file) || file.format !== 'moxian' || file.version !== 1 ||
+  if (!isRecord(file) || file.format !== 'moxian' || (file.version !== 1 && file.version !== 2) ||
       !isNumber(file.width, 200, 4096) || !isNumber(file.height, 200, 4096) ||
       !Number.isInteger(file.width) || !Number.isInteger(file.height) ||
       !isColor(file.background) || !Array.isArray(file.objects) || !file.objects.every(isShape) ||
       new Set(file.objects.map((object) => object.id)).size !== file.objects.length) {
     throw new Error('工程文件格式不受支持。')
   }
+  const layers: unknown = file.version === 1 ? [newLayer('图层 1')] : file.layers
+  if (!Array.isArray(layers) || layers.length === 0 || !layers.every(isLayer)) {
+    throw new Error('图层数据不完整。')
+  }
+  const layerIds = new Set(layers.map((layer) => layer.id))
+  if (layerIds.size !== layers.length) throw new Error('图层编号重复。')
+  const objects = file.objects.map((object) => {
+    const layerId = file.version === 1 ? layers[0].id : object.layerId
+    if (!isId(layerId) || !layerIds.has(layerId)) throw new Error('图稿对象引用了不存在的图层。')
+    return { ...object, layerId }
+  })
   return {
     format: 'moxian',
-    version: 1,
+    version: 2,
     width: file.width,
     height: file.height,
     background: file.background,
-    objects: file.objects,
+    layers,
+    objects,
   }
 }

@@ -1,9 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import Konva from 'konva'
-import { clamp, isPath, newShape, type Point, type Project, type Shape, type Tool } from './project'
+import { makeNode, shapeAttrs } from './drawing'
+import { clamp, isPath, newShape, objectsByLayer, type Point, type Project, type Shape, type Tool } from './project'
+import { anchors, nearestGuide, type SnapTargets } from './snapping'
 
-const props = defineProps<{ project: Project; tool: Tool; selectedId: string | null }>()
+const props = defineProps<{
+  project: Project
+  tool: Tool
+  selectedId: string | null
+  activeLayerId: string
+  snap: boolean
+}>()
 const emit = defineEmits<{
   select: [id: string | null]
   insert: [shape: Shape]
@@ -29,17 +37,23 @@ let camera: Konva.Group
 let paper: Konva.Rect
 let objects: Konva.Group
 let transformer: Konva.Transformer
+let verticalGuide: Konva.Line
+let horizontalGuide: Konva.Line
 let observer: ResizeObserver
 let fitMode = true
 let panStart: { pointer: Point; origin: Point } | undefined
-let pending: { start: Point; shape: Shape; node: Konva.Shape } | undefined
+let pending: { start: Point; shape: Shape; node: Konva.Shape; targets?: SnapTargets } | undefined
+let dragTargets: SnapTargets | undefined
 const nodes = new Map<string, Konva.Shape>()
 const minZoom = 0.08
 const maxZoom = 4
+const editableLayer = computed(() => props.project.layers.find((layer) =>
+  layer.id === props.activeLayerId && layer.visible && !layer.locked))
 
 const cursor = computed(() => {
   if (panning.value) return 'grabbing'
   if (space.value || props.tool === 'hand') return 'grab'
+  if (!editableLayer.value && props.tool !== 'select') return 'not-allowed'
   if (props.tool === 'text') return 'text'
   return props.tool === 'select' ? 'default' : 'crosshair'
 })
@@ -60,45 +74,20 @@ const editorStyle = computed(() => {
   }
 })
 
-function shapeAttrs(shape: Shape) {
-  const { id, x, y, rotation, scaleX, scaleY, kind } = shape
-  const base = { id, x, y, rotation, scaleX, scaleY, name: 'object' }
-  if (kind === 'text') {
-    const { text, fontFamily, fontSize, fill } = shape
-    return { ...base, text, fontFamily, fontSize, fill, lineHeight: 1.25 }
-  }
-  if (isPath(shape)) {
-    const { points, stroke, strokeWidth } = shape
-    return { ...base, points, stroke, strokeWidth, lineCap: 'round' as const, lineJoin: 'round' as const, hitStrokeWidth: Math.max(8, strokeWidth) }
-  }
-  const { width, height, fill, stroke, strokeWidth } = shape
-  const geometry = kind === 'ellipse'
-    ? { radiusX: width / 2, radiusY: height / 2, offsetX: -width / 2, offsetY: -height / 2 }
-    : { width, height }
-  return { ...base, ...geometry, fill, stroke, strokeWidth }
-}
-
-function makeNode(shape: Shape): Konva.Shape {
-  const attrs = shapeAttrs(shape)
-  switch (shape.kind) {
-    case 'rect': return new Konva.Rect(attrs)
-    case 'ellipse': return new Konva.Ellipse(attrs)
-    case 'line':
-    case 'pen': return new Konva.Line(attrs)
-    case 'text': return new Konva.Text(attrs)
-  }
-}
-
 function syncSelection() {
   if (!stage) return
   const canSelect = props.tool === 'select' && !space.value
-  for (const [id, node] of nodes) {
-    node.visible(editing.value?.id !== id)
-    node.listening(canSelect || props.tool === 'text')
-    node.draggable(canSelect)
+  const layers = new Map(props.project.layers.map((layer) => [layer.id, layer]))
+  for (const shape of props.project.objects) {
+    const node = nodes.get(shape.id)
+    const layer = layers.get(shape.layerId)
+    if (!node || !layer) continue
+    node.visible(layer.visible && editing.value?.id !== shape.id)
+    node.listening(!layer.locked && (canSelect || props.tool === 'text'))
+    node.draggable(!layer.locked && canSelect)
   }
   const node = props.selectedId ? nodes.get(props.selectedId) : undefined
-  const showHandles = canSelect && node && !editing.value
+  const showHandles = canSelect && node && node.visible() && node.draggable() && !editing.value
   transformer.nodes(showHandles ? [node] : [])
   transformer.forceUpdate()
 }
@@ -114,19 +103,77 @@ function syncProject() {
     node.destroy()
     nodes.delete(id)
   }
-  for (const shape of shapes) {
-    let node = nodes.get(shape.id)
-    if (!node) {
-      node = makeNode(shape)
-      nodes.set(shape.id, node)
-      node.on('dragend transformend', () => updateTransform(node!))
-      objects.add(node)
-    } else {
-      node.setAttrs(shapeAttrs(shape))
+  const grouped = objectsByLayer(props.project)
+  for (const layer of props.project.layers) {
+    for (const shape of grouped.get(layer.id) ?? []) {
+      const existing = nodes.get(shape.id)
+      const node = existing ?? makeNode(shape)
+      if (existing) node.setAttrs(shapeAttrs(shape))
+      else {
+        nodes.set(shape.id, node)
+        node.on('dragstart', () => { dragTargets = props.snap ? collectTargets(node) : undefined })
+        node.dragBoundFunc((position, event: PointerEvent) => snapDrag(node, position, event.altKey))
+        node.on('dragend', () => {
+          dragTargets = undefined
+          clearGuides()
+          updateTransform(node)
+        })
+        node.on('transformend', () => updateTransform(node))
+        objects.add(node)
+      }
       node.moveToTop()
     }
   }
   syncSelection()
+}
+
+function collectTargets(exclude?: Konva.Shape) {
+  const { width, height } = props.project
+  const targets = anchors({ x: 0, y: 0, width, height })
+  for (const node of nodes.values()) {
+    if (!node.visible() || node === exclude) continue
+    const box = node.getClientRect({ relativeTo: camera, skipStroke: true })
+    if (box.x + box.width < 0 || box.x > width || box.y + box.height < 0 || box.y > height) continue
+    const points = anchors(box)
+    targets.x.push(...points.x.filter((value) => value >= 0 && value <= width))
+    targets.y.push(...points.y.filter((value) => value >= 0 && value <= height))
+  }
+  return targets
+}
+
+function clearGuides() {
+  verticalGuide?.hide()
+  horizontalGuide?.hide()
+}
+
+function snapAxes(moving: SnapTargets, targets?: SnapTargets) {
+  clearGuides()
+  if (!props.snap || !targets) return { x: 0, y: 0 }
+  const tolerance = 7 / zoom.value
+  const x = nearestGuide(moving.x, targets.x, tolerance)
+  const y = nearestGuide(moving.y, targets.y, tolerance)
+  if (x) verticalGuide.points([x.stop, 0, x.stop, props.project.height]).show()
+  if (y) horizontalGuide.points([0, y.stop, props.project.width, y.stop]).show()
+  return { x: x?.shift ?? 0, y: y?.shift ?? 0 }
+}
+
+function snapPoint(point: Point, targets?: SnapTargets) {
+  const shift = snapAxes({ x: [point.x], y: [point.y] }, targets)
+  return { x: point.x + shift.x, y: point.y + shift.y }
+}
+
+function snapDrag(node: Konva.Shape, position: Point, bypass: boolean) {
+  if (bypass || !dragTargets || !props.snap) {
+    clearGuides()
+    return position
+  }
+  const current = node.getAbsolutePosition()
+  const bounds = node.getClientRect({ relativeTo: camera, skipStroke: true })
+  const factor = zoom.value
+  bounds.x += (position.x - current.x) / factor
+  bounds.y += (position.y - current.y) / factor
+  const shift = snapAxes(anchors(bounds), dragTargets)
+  return { x: position.x + shift.x * factor, y: position.y + shift.y * factor }
 }
 
 function updateTransform(node: Konva.Shape) {
@@ -242,16 +289,18 @@ function pointerDown(event: CanvasEvent) {
     emit('select', id)
     return
   }
-  if (props.tool === 'text') return
+  if (props.tool === 'text' || !editableLayer.value) return
 
   const point = canvasPoint(pointer)
   const { width, height } = props.project
   if (point.x < 0 || point.y < 0 || point.x > width || point.y > height) return
-  const shape = newShape(props.tool, point)
+  const targets = props.snap && props.tool !== 'pen' ? collectTargets() : undefined
+  const start = snapPoint(point, event.evt.altKey ? undefined : targets)
+  const shape = newShape(props.tool, start, editableLayer.value.id)
   const node = makeNode(shape)
   node.listening(false)
   objects.add(node)
-  pending = { start: point, shape, node }
+  pending = { start, shape, node, targets }
 }
 
 function placeText(event: CanvasEvent) {
@@ -262,11 +311,16 @@ function placeText(event: CanvasEvent) {
   const { width, height } = props.project
   if (point.x < 0 || point.y < 0 || point.x > width || point.y > height) return
   const existing = props.project.objects.find((object) => object.id === event.target.id())
-  const shape = existing?.kind === 'text' ? existing : newShape('text', point)
+  if (existing?.kind === 'text') {
+    startEditing(existing)
+    return
+  }
+  if (!editableLayer.value) return
+  const shape = newShape('text', point, editableLayer.value.id)
   if (shape.kind === 'text') startEditing(shape)
 }
 
-function pointerMove() {
+function pointerMove(bypassSnap: boolean) {
   const pointer = stage.getPointerPosition()
   if (!pointer) return
   if (panStart) {
@@ -278,8 +332,8 @@ function pointerMove() {
     return
   }
   if (!pending) return
-  const { start, shape, node } = pending
-  const point = canvasPoint(pointer)
+  const { start, shape, node, targets } = pending
+  const point = snapPoint(canvasPoint(pointer), bypassSnap ? undefined : targets)
   const x = clamp(point.x, 0, props.project.width)
   const y = clamp(point.y, 0, props.project.height)
   if (shape.kind === 'rect' || shape.kind === 'ellipse') {
@@ -308,12 +362,13 @@ function cancelGesture() {
   panning.value = false
   pending?.node.destroy()
   pending = undefined
+  clearGuides()
 }
 
 function finishGesture(event: PointerEvent) {
   if (!pending && !panStart) return
   stage.setPointersPositions(event)
-  pointerMove()
+  pointerMove(event.altKey)
   const shape = pending?.shape
   cancelGesture()
   if (!shape) return
@@ -373,11 +428,14 @@ onMounted(() => {
       return next
     },
   })
-  camera.add(paper, objects, transformer)
+  const guideStyle = { listening: false, visible: false, stroke: '#168ED0', strokeWidth: 1.4, strokeScaleEnabled: false, dash: [5, 4] }
+  verticalGuide = new Konva.Line(guideStyle)
+  horizontalGuide = new Konva.Line(guideStyle)
+  camera.add(paper, objects, verticalGuide, horizontalGuide, transformer)
   layer.add(camera)
   stage.add(layer)
   stage.on('pointerdown', pointerDown)
-  stage.on('pointermove', pointerMove)
+  stage.on('pointermove', (event) => pointerMove(event.evt.altKey))
   stage.on('pointerclick', placeText)
   stage.on('dblclick', (event) => {
     if (props.tool !== 'select') return
@@ -418,6 +476,7 @@ watch(() => [props.project.width, props.project.height], () => {
   if (fitMode) fit()
 })
 watch(() => [props.selectedId, props.tool, editing.value, space.value], syncSelection)
+watch(() => props.snap, clearGuides)
 
 defineExpose({ fit, setZoom, finishEditing })
 </script>

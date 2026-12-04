@@ -85,6 +85,11 @@ svg { flex: none; }
 }
 .command-group { display: flex; align-items: center; gap: 5px; }
 .command-group.history { border-left: 1px solid var(--border); padding-left: 13px; }
+.command-group.output-tools { border-left: 1px solid var(--border); padding-left: 13px; gap: 4px; }
+.export-icon { color: #557465; margin-right: 2px; }
+.command.export-button { font-size: 12px; letter-spacing: .25px; padding: 0 8px; }
+.command.snap-button { font-size: 12px; color: #536c5d; }
+.command.snap-button[aria-pressed='true'] { background: #e6f3e9; border-color: #d0e5d7; color: #216348; }
 .command-spacer { flex: 1; }
 .command, .icon-button, .fit-button, .zoom-value {
   display: inline-flex;
@@ -245,7 +250,65 @@ kbd {
   height: 53px;
   padding: 0 2px;
 }
-.panel-icon { color: #688274; display: grid; place-items: center; width: 25px; }
+.inspector-tabs { display: flex; align-items: center; gap: 3px; padding: 3px; border-radius: 8px; background: #edf2eb; }
+.inspector-tabs button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 60px;
+  height: 29px;
+  padding: 0 8px;
+  color: #546c5e;
+  font-size: 12px;
+  font-weight: 700;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+.inspector-tabs button:hover { color: #216348; }
+.inspector-tabs button[aria-pressed='true'] { background: #fff; border-color: #dce8dc; color: #225b44; }
+.layers-panel { display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 0; }
+.layers-toolbar, .layers-actions { display: flex; align-items: center; flex: none; }
+.layers-toolbar { justify-content: space-between; min-height: 33px; padding-left: 3px; color: #536c5e; font-size: 12px; }
+.layer-add { background: #e8f3eb; border-color: #d4e7d8; color: #266c51; }
+.layers-list { margin: 0; padding: 0; list-style: none; overflow-y: auto; min-height: 0; }
+.layer-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 25px 25px;
+  align-items: center;
+  gap: 3px;
+  min-height: 40px;
+  padding: 0 4px 0 8px;
+  margin-bottom: 4px;
+  border: 1px solid #e0e9e0;
+  border-radius: 7px;
+  background: #fff;
+}
+.layer-row.layer-active { border-color: #c7e1ce; background: #e7f3e9; }
+.layer-row .icon-button { width: 25px; height: 27px; }
+.layer-row .icon-button:hover { background: #dcece0; }
+.layer-row .layer-locked { color: #8d612a; }
+.layer-icon { color: #5c7768; }
+.layer-hidden .layer-icon, .layer-hidden .layer-name { color: #75897c; }
+.layer-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 3px;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  text-align: left;
+}
+.layer-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.layer-name small { color: #647c6e; flex: none; font-variant-numeric: tabular-nums; }
+.layer-active .layer-name { font-weight: 700; }
+.layer-row input { width: 100%; height: 27px; min-width: 0; border: 1px solid #89b39a; border-radius: 4px; padding: 0 4px; }
+.layers-actions { gap: 2px; padding-top: 5px; border-top: 1px solid var(--border); }
 .property-section { padding: 15px 2px; border-top: 1px solid var(--border); }
 .property-section h3 { margin: 0 0 11px; font-weight: 700; font-size: 12px; }
 .object-heading {
@@ -341,6 +404,8 @@ kbd {
 .status-tool b { font-weight: 700; }
 .status-hint { border-left: 1px solid #dce6dd; padding-left: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .object-count { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.active-layer-status { display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 142px; padding-right: 9px; border-right: 1px solid #dce6dd; }
+.active-layer-status span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .zoom-controls { display: flex; align-items: center; border-left: 1px solid #dce6dd; padding-left: 7px; }
 .zoom-controls .icon-button, .zoom-value { height: 26px; }
 .zoom-controls .icon-button { width: 26px; }

@@ -1,10 +1,12 @@
 const { app, BrowserWindow, dialog, ipcMain, Menu } = require('electron')
 const { randomUUID } = require('node:crypto')
-const { open, writeFile, rename, unlink } = require('node:fs/promises')
+const { open, rename, unlink } = require('node:fs/promises')
 const { basename, dirname, extname, join } = require('node:path')
 
 const fileTypes = [{ name: '墨线工程', extensions: ['moxian'] }, { name: 'JSON 文件', extensions: ['json'] }]
 const maxFileBytes = 16 * 1024 * 1024
+const maxImageBytes = 80 * 1024 * 1024
+const imageTypes = new Map([['png', 'PNG 图像'], ['svg', 'SVG 矢量图']])
 let window
 let closeApproved = false
 let editorReady = false
@@ -12,6 +14,17 @@ const writablePaths = new Set()
 
 function isEditor(event) {
   return event.sender === window?.webContents && event.senderFrame === window.webContents.mainFrame
+}
+
+async function writeAtomically(path, bytes) {
+  const temporaryPath = join(dirname(path), `.${randomUUID()}.moxian.tmp`)
+  const file = await open(temporaryPath, 'wx')
+  try {
+    await file.writeFile(bytes).finally(() => file.close())
+    await rename(temporaryPath, path)
+  } finally {
+    await unlink(temporaryPath).catch(() => {})
+  }
 }
 
 ipcMain.handle('project:open', async (event) => {
@@ -52,15 +65,31 @@ ipcMain.handle('project:save', async (event, content, path, saveAs) => {
     path = choice.filePath
     if (!extname(path)) path += '.moxian'
   }
-  const temporaryPath = join(dirname(path), `.${randomUUID()}.moxian.tmp`)
-  try {
-    await writeFile(temporaryPath, content, { encoding: 'utf8', flag: 'wx' })
-    await rename(temporaryPath, path)
-  } finally {
-    await unlink(temporaryPath).catch(() => {})
-  }
+  await writeAtomically(path, content)
   writablePaths.add(path)
   return { path, name: basename(path) }
+})
+
+ipcMain.handle('project:export-image', async (event, format, bytes, projectName) => {
+  if (!isEditor(event)) return null
+  const type = imageTypes.get(format)
+  if (!type || !(bytes instanceof Uint8Array) || !bytes.byteLength || bytes.byteLength > maxImageBytes) {
+    throw new Error('导出的图像格式或大小无效。')
+  }
+  const name = typeof projectName === 'string' ? basename(projectName).replace(/\.(moxian|json)$/i, '') : ''
+  const extension = `.${format}`
+  const choice = await dialog.showSaveDialog(window, {
+    title: `导出 ${format.toUpperCase()}`,
+    defaultPath: (name || '未命名图稿') + extension,
+    filters: [{ name: type, extensions: [format] }],
+    properties: ['showOverwriteConfirmation'],
+  })
+  if (choice.canceled || !choice.filePath) return null
+  if (extname(choice.filePath).toLowerCase() !== extension) {
+    throw new Error(`请输入以 ${extension} 结尾的文件名。`)
+  }
+  await writeAtomically(choice.filePath, bytes)
+  return { path: choice.filePath, name: basename(choice.filePath) }
 })
 
 ipcMain.handle('project:confirm-changes', async (event) => {

@@ -2,12 +2,14 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import {
   ArrowDownToLine, ArrowUpRight, ChevronDown, Circle, CircleHelp, Copy, FilePlus2, FolderOpen,
-  Hand, Layers2, Maximize, Minus, MousePointer2, Pencil, Plus, Redo2, Scan, Slash, Square,
+  Hand, ImageDown, Layers2, Magnet, Maximize, Minus, MousePointer2, Pencil, Plus, Redo2, Scan, Slash, Square,
   Trash2, Type, Undo2, X,
 } from 'lucide-vue-next'
 import CanvasView from './CanvasView.vue'
 import ColorField from './ColorField.vue'
-import { blankProject, clamp, fontNames, fonts, parseProject, shapeNames, type Project, type Shape, type Tool } from './project'
+import LayerPanel from './LayerPanel.vue'
+import { exportImage, type ImageFormat } from './exportImage'
+import { blankProject, clamp, fontNames, fonts, newLayer, parseProject, shapeNames, type Layer, type Project, type Shape, type Tool } from './project'
 
 const tools = [
   { id: 'select', label: '选择', icon: MousePointer2, key: 'V' },
@@ -35,6 +37,9 @@ const saved = shallowRef(project.value)
 const past = shallowRef<Project[]>([])
 const future = shallowRef<Project[]>([])
 const selectedId = ref<string | null>(null)
+const activeLayerId = ref(project.value.layers[0].id)
+const panel = ref<'properties' | 'layers'>('properties')
+const snap = ref(true)
 const tool = ref<Tool>('select')
 const file = ref<ProjectFile | null>(null)
 const zoom = ref(1)
@@ -46,10 +51,21 @@ const copied = shallowRef<Shape>()
 let messageTimer: ReturnType<typeof setTimeout>
 let pasteCount = 0
 
-const selected = computed(() => project.value.objects.find((object) => object.id === selectedId.value))
+const activeLayer = computed(() => project.value.layers.find((layer) => layer.id === activeLayerId.value) ?? project.value.layers.at(-1)!)
+const editableLayers = computed(() => project.value.layers.filter((layer) => layer.visible && !layer.locked))
+const selected = computed(() => {
+  const object = project.value.objects.find((item) => item.id === selectedId.value)
+  return object && editableLayers.value.some((layer) => layer.id === object.layerId) ? object : undefined
+})
 const dirty = computed(() => project.value !== saved.value)
 const title = computed(() => file.value?.name.replace(/\.(moxian|json)$/i, '') || '未命名图稿')
 const selectedTool = computed(() => tools.find((item) => item.id === tool.value)!)
+const statusHint = computed(() => {
+  if (tool.value === 'select' || tool.value === 'hand') return hints[tool.value]
+  if (!activeLayer.value.visible) return '当前图层已隐藏，请显示图层或切换图层。'
+  if (activeLayer.value.locked) return '当前图层已锁定，请解锁图层或切换图层。'
+  return hints[tool.value]
+})
 
 watch(title, (value) => { document.title = `${value} · 墨线` }, { immediate: true })
 
@@ -63,11 +79,58 @@ function notify(value: string, error = false) {
 function commit(next: Project) {
   past.value = [...past.value.slice(-59), project.value]
   future.value = []
-  project.value = next
+  restore(next)
 }
 
 function select(id: string | null) {
   selectedId.value = id
+  if (selected.value) activeLayerId.value = selected.value.layerId
+}
+
+function selectLayer(id: string) {
+  canvas.value?.finishEditing()
+  activeLayerId.value = id
+  if (selected.value?.layerId !== id) select(null)
+}
+
+function createLayer() {
+  canvas.value?.finishEditing()
+  const { layers } = project.value
+  const names = new Set(layers.map((layer) => layer.name))
+  let number = layers.length + 1
+  while (names.has(`图层 ${number}`)) number += 1
+  const layer = newLayer(`图层 ${number}`)
+  commit({ ...project.value, layers: [...layers, layer] })
+  selectLayer(layer.id)
+}
+
+function updateLayer(id: string, fields: Partial<Pick<Layer, 'name' | 'locked' | 'visible'>>) {
+  canvas.value?.finishEditing()
+  const { layers } = project.value
+  const current = layers.find((layer) => layer.id === id)
+  if (!current || Object.entries(fields).every(([key, value]) => current[key as keyof Layer] === value)) return
+  commit({ ...project.value, layers: layers.map((layer) => layer.id === id ? { ...layer, ...fields } : layer) })
+}
+
+function moveLayer(direction: 1 | -1) {
+  const layers = [...project.value.layers]
+  const index = layers.findIndex((layer) => layer.id === activeLayerId.value)
+  const target = index + direction
+  if (index < 0 || target < 0 || target >= layers.length) return
+  const [layer] = layers.splice(index, 1)
+  layers.splice(target, 0, layer)
+  commit({ ...project.value, layers })
+}
+
+function removeLayer() {
+  const { layers, objects } = project.value
+  if (layers.length < 2) return
+  const id = activeLayerId.value
+  commit({
+    ...project.value,
+    layers: layers.filter((layer) => layer.id !== id),
+    objects: objects.filter((object) => object.layerId !== id),
+  })
 }
 
 function chooseTool(value: Tool) {
@@ -77,12 +140,20 @@ function chooseTool(value: Tool) {
 }
 
 function insert(shape: Shape) {
+  if (!editableLayers.value.some((layer) => layer.id === shape.layerId)) {
+    notify('请选择可见且未锁定的图层。', true)
+    return
+  }
   commit({ ...project.value, objects: [...project.value.objects, shape] })
   select(shape.id)
   tool.value = 'select'
 }
 
 function update(shape: Shape) {
+  const current = project.value.objects.find((object) => object.id === shape.id)
+  if (!current || !editableLayers.value.some((layer) => layer.id === current.layerId) ||
+      !editableLayers.value.some((layer) => layer.id === shape.layerId) ||
+      Object.entries(shape).every(([key, value]) => Object.is(current[key as keyof Shape], value))) return
   commit({
     ...project.value,
     objects: project.value.objects.map((object) => object.id === shape.id ? shape : object),
@@ -135,12 +206,15 @@ function paste() {
   const { width, height } = project.value
   const x = clamp(source.x + offset, 8, width - 18)
   const y = clamp(source.y + offset, 8, height - 18)
-  insert({ ...source, id: crypto.randomUUID(), x, y })
+  insert({ ...source, id: crypto.randomUUID(), layerId: activeLayerId.value, x, y })
 }
 
 function restore(snapshot: Project) {
   project.value = snapshot
-  if (!selected.value) select(null)
+  select(selected.value?.id ?? null)
+  if (!snapshot.layers.some((layer) => layer.id === activeLayerId.value)) {
+    activeLayerId.value = snapshot.layers.at(-1)!.id
+  }
 }
 
 function undo() {
@@ -153,6 +227,7 @@ function undo() {
 }
 
 function redo() {
+  canvas.value?.finishEditing()
   const next = future.value.at(-1)
   if (!next) return
   past.value = [...past.value, project.value]
@@ -164,6 +239,7 @@ function replaceProject(next: Project, source: ProjectFile | null) {
   project.value = next
   saved.value = next
   file.value = source
+  activeLayerId.value = (next.layers.filter((layer) => layer.visible && !layer.locked).at(-1) ?? next.layers.at(-1)!).id
   past.value = []
   future.value = []
   select(null)
@@ -186,6 +262,22 @@ async function confirmChanges() {
   const choice = await window.desktop.confirmChanges()
   if (choice === 'save') return saveProject()
   return choice === 'discard'
+}
+
+async function exportToFile(format: ImageFormat) {
+  if (busy.value) return
+  canvas.value?.finishEditing()
+  busy.value = true
+  try {
+    const bytes = await exportImage(project.value, format)
+    const output = await window.desktop.exportImage(format, bytes, file.value?.name ?? null)
+    if (output) notify(`已导出 ${output.name}`)
+  } catch (error) {
+    const details = error instanceof Error ? error.message.replace(/^.*?Error: /, '') : ''
+    notify(details || '图像导出失败，请重试。', true)
+  } finally {
+    busy.value = false
+  }
 }
 
 async function fileAction(action: 'open' | 'new' | 'save' | 'saveAs' | 'close') {
@@ -305,7 +397,13 @@ onBeforeUnmount(() => {
         <button class="icon-button" :disabled="busy || past.length === 0" title="撤销 (Ctrl+Z)" aria-label="撤销" @click="undo"><Undo2 :size="17" /></button>
         <button class="icon-button" :disabled="busy || future.length === 0" title="重做 (Ctrl+Y)" aria-label="重做" @click="redo"><Redo2 :size="17" /></button>
       </div>
+      <div class="command-group output-tools" aria-label="图像导出">
+        <ImageDown class="export-icon" :size="17" />
+        <button class="command export-button" :disabled="busy" title="导出 PNG" aria-label="导出 PNG" @click="exportToFile('png')">PNG</button>
+        <button class="command export-button" :disabled="busy" title="导出 SVG" aria-label="导出 SVG" @click="exportToFile('svg')">SVG</button>
+      </div>
       <div class="command-spacer"></div>
+      <button class="command snap-button" :aria-pressed="snap" title="拖动时吸附到画布和对象；按住 Alt 临时关闭" @click="snap = !snap"><Magnet :size="16" />吸附对齐</button>
       <button class="command help-trigger" :aria-expanded="showHelp" @click="showHelp = !showHelp"><CircleHelp :size="16" />快捷键</button>
     </nav>
 
@@ -339,6 +437,8 @@ onBeforeUnmount(() => {
           ref="canvas"
           :project="project"
           :tool="tool"
+          :active-layer-id="activeLayer.id"
+          :snap="snap"
           :selected-id="selectedId"
           @select="select"
           @insert="insert"
@@ -350,12 +450,26 @@ onBeforeUnmount(() => {
 
       <aside class="inspector" aria-label="属性面板">
         <div class="inspector-heading">
-          <h2>属性</h2>
-          <button v-if="selected" class="icon-button" title="返回画布属性" aria-label="返回画布属性" @click="select(null)"><X :size="15" /></button>
-          <span v-else class="panel-icon"><Layers2 :size="16" /></span>
+          <div class="inspector-tabs" aria-label="编辑面板">
+            <button :aria-pressed="panel === 'properties'" @click="panel = 'properties'">属性</button>
+            <button :aria-pressed="panel === 'layers'" @click="panel = 'layers'"><Layers2 :size="14" />图层</button>
+          </div>
+          <button v-if="panel === 'properties' && selected" class="icon-button" title="返回画布属性" aria-label="返回画布属性" @click="select(null)"><X :size="15" /></button>
         </div>
 
-        <template v-if="selected">
+        <LayerPanel
+          v-if="panel === 'layers'"
+          :layers="project.layers"
+          :objects="project.objects"
+          :active-id="activeLayer.id"
+          @create="createLayer"
+          @select="selectLayer"
+          @update="updateLayer"
+          @move="moveLayer"
+          @remove="removeLayer"
+        />
+
+        <template v-else-if="selected">
           <div class="object-heading">
             <component :is="tools.find((item) => item.id === selected?.kind)?.icon" :size="17" />
             <strong>{{ shapeNames[selected.kind] }}</strong>
@@ -371,6 +485,12 @@ onBeforeUnmount(() => {
               <label class="number-field"><span>Y</span><input type="number" aria-label="Y 坐标" :value="Number(selected.y.toFixed(1))" @change="updateNumber($event, 'y', selected.y, -4096, 4096)" /></label>
             </div>
             <label class="stacked-field"><span class="field-label">旋转角度</span><div class="number-field"><input type="number" aria-label="旋转角度" :value="Number(selected.rotation.toFixed(1))" @change="updateNumber($event, 'rotation', selected.rotation, -360, 360)" /><span>°</span></div></label>
+            <label class="stacked-field">
+              <span class="field-label">所属图层</span>
+              <select aria-label="所属图层" :value="selected.layerId" @change="updateSelected({ layerId: ($event.target as HTMLSelectElement).value })">
+                <option v-for="layer in editableLayers" :key="layer.id" :value="layer.id">{{ layer.name }}</option>
+              </select>
+            </label>
           </section>
 
           <section v-if="selected.kind === 'text'" class="property-section">
@@ -411,8 +531,9 @@ onBeforeUnmount(() => {
 
     <footer class="statusbar">
       <div class="status-tool"><component :is="selectedTool.icon" :size="14" /><b>{{ selectedTool.label }}</b></div>
-      <span class="status-hint">{{ hints[tool] }}</span>
+      <span class="status-hint">{{ statusHint }}</span>
       <span class="command-spacer"></span>
+      <span class="active-layer-status" :title="'当前图层 ' + activeLayer.name"><Layers2 :size="13" /><span>{{ activeLayer.name }}</span></span>
       <span class="object-count">{{ project.objects.length }} 个对象</span>
       <div class="zoom-controls" aria-label="画布缩放">
         <button class="icon-button" title="缩小画布" aria-label="缩小画布" @click="adjustZoom(0.8)"><Minus :size="15" /></button>
@@ -431,6 +552,7 @@ onBeforeUnmount(() => {
           <div><dt>复制 / 粘贴</dt><dd><kbd>Ctrl+C</kbd><kbd>Ctrl+V</kbd></dd></div>
           <div><dt>删除对象</dt><dd><kbd>Delete</kbd></dd></div>
           <div><dt>平移画布</dt><dd><kbd>空格 + 拖动</kbd></dd></div>
+          <div><dt>临时关闭吸附</dt><dd><kbd>Alt + 拖动</kbd></dd></div>
           <div><dt>缩放 / 适合窗口</dt><dd><kbd>滚轮</kbd><kbd>Ctrl+0</kbd></dd></div>
         </dl>
         <div class="help-footer"><ArrowUpRight :size="13" />工具栏右侧标有各绘图工具的快捷键</div>
