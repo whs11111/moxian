@@ -181,8 +181,9 @@ kbd { font-family: inherit; font-size: 10px; font-weight: 500; line-height: 16px
 .layers-toolbar, .layers-actions { display: flex; align-items: center; flex: none; }
 .layers-toolbar { justify-content: space-between; height: 29px; color: var(--muted); font-size: 10px; padding-left: 3px; }
 .layer-add { color: var(--accent); }
-.layers-list { margin: 0; padding: 0; list-style: none; overflow-y: auto; flex: 1; min-height: 0; }
-.layer-row { display: grid; grid-template-columns: 13px minmax(0, 1fr) 22px 22px; align-items: center; gap: 2px; min-height: 32px; padding: 0 3px 0 5px; margin-bottom: 3px; border: 1px solid transparent; border-radius: 3px; }
+.layer-stack { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
+.layers-list { margin: 0; padding: 0; list-style: none; flex: none; }
+.layer-row { display: grid; grid-template-columns: 13px minmax(0, 1fr) 20px 16px 22px 22px; align-items: center; gap: 2px; min-height: 32px; padding: 0 3px 0 5px; margin-bottom: 3px; border: 1px solid transparent; border-radius: 3px; }
 .layer-row:hover { background: #2B2E34; }
 .layer-row.layer-active { background: #0D99FF16; border-color: #0D99FF33; }
 .layer-row .icon-button { width: 22px; height: 24px; }
@@ -191,7 +192,8 @@ kbd { font-family: inherit; font-size: 10px; font-weight: 500; line-height: 16px
 .layer-hidden .layer-name { opacity: .5; }
 .layer-name { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; height: 30px; padding: 0 3px; background: transparent; border: 0; text-align: left; font-size: 11px; }
 .layer-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.layer-name small { color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; flex: none; }
+.layer-count { color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; text-align: center; }
+.layer-row .layer-rename { width: 20px; }
 .layer-row input { width: 100%; min-width: 0; height: 24px; padding: 0 3px; border: 1px solid var(--accent); border-radius: 3px; background: var(--bg-input); }
 .layers-actions { gap: 2px; padding-top: 5px; border-top: 1px solid var(--border); }
 .destructive:hover:not(:disabled) { color: #F08D8D; }
