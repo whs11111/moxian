@@ -48,7 +48,6 @@ let verticalGuide: Konva.Line
 let horizontalGuide: Konva.Line
 let observer: ResizeObserver
 let fitMode = true
-let rotationBase = 0
 let panStart: { pointer: Point; origin: Point } | undefined
 let pending: { start: Point; shape: Shape; node: Konva.Shape; targets?: SnapTargets } | undefined
 let dragTargets: SnapTargets | undefined
@@ -167,18 +166,16 @@ function syncSelection() {
   const node = props.selectedId ? nodes.get(props.selectedId) : undefined
   const showHandles = canSelect && node && node.visible() && node.draggable() && !editing.value
   transformer.nodes(showHandles ? [node] : [])
-  transformer.rotation(0)
+  transformer.rotation(node?.rotation() ?? 0)
   const selected = props.project.objects.find((shape) => shape.id === props.selectedId)
   transformer.resizeEnabled(selected?.kind !== 'text')
-  const initialRotation = node?.rotation() ?? 0
-  rotationBase = initialRotation
   updateRotationSnaps()
   transformer.forceUpdate()
 }
 
 function updateRotationSnaps(bypass = false) {
   transformer.rotationSnaps(props.snap.enabled && props.snap.rotation && !bypass
-    ? [0, 90, 180, 270].map((angle) => angle - rotationBase) : [])
+    ? [0, 90, 180, 270] : [])
 }
 
 function syncProject() {
@@ -209,7 +206,7 @@ function syncProject() {
         })
         node.on('transformend', () => {
           updateTransform(node)
-          transformer.rotation(0)
+          transformer.rotation(node.rotation())
           transformer.forceUpdate()
         })
         objects.add(node)
@@ -528,7 +525,7 @@ onMounted(() => {
     rotateEnabled: true,
     flipEnabled: false,
     ignoreStroke: false,
-    useSingleNodeRotation: false,
+    useSingleNodeRotation: true,
     keepRatio: true,
     borderStroke: '#0D99FF',
     anchorStroke: '#0D99FF',
@@ -537,7 +534,7 @@ onMounted(() => {
     rotateAnchorCursor: rotationCursor,
     rotationSnapTolerance: 3,
     rotateAnchorOffset: 22,
-    padding: 3,
+    padding: 0,
     anchorStyleFunc: (anchor) => {
       if (!anchor.hasName('rotater')) return
       anchor.setAttrs({ width: 20, height: 20, offsetX: 10, offsetY: 10 })
