@@ -17,6 +17,7 @@ const emit = defineEmits<{
   insert: [shape: Shape]
   update: [shape: Shape]
   zoom: [value: number]
+  cursor: [point: Point | null]
 }>()
 
 type TextShape = Extract<Shape, { kind: 'text' }>
@@ -24,11 +25,15 @@ type CanvasEvent = Konva.KonvaEventObject<PointerEvent>
 
 const viewport = ref<HTMLElement>()
 const surface = ref<HTMLDivElement>()
+const topRuler = ref<HTMLCanvasElement>()
+const leftRuler = ref<HTMLCanvasElement>()
 const textInput = ref<HTMLTextAreaElement>()
 const editing = shallowRef<TextShape>()
 const text = ref('')
 const zoom = ref(1)
 const origin = ref<Point>({ x: 0, y: 0 })
+const rulerSize = 20
+let cursorInside = false
 const space = ref(false)
 const panning = ref(false)
 let stage: Konva.Stage
@@ -63,8 +68,8 @@ const editorStyle = computed(() => {
   if (!shape) return
   const node = nodes.get(shape.id)
   return {
-    left: `${origin.value.x + shape.x * zoom.value}px`,
-    top: `${origin.value.y + shape.y * zoom.value}px`,
+    left: `${rulerSize + origin.value.x + shape.x * zoom.value}px`,
+    top: `${rulerSize + origin.value.y + shape.y * zoom.value}px`,
     fontFamily: shape.fontFamily,
     fontSize: `${shape.fontSize * zoom.value}px`,
     width: `${Math.max(210, (node?.width() ?? 0) + 25) * zoom.value}px`,
@@ -73,6 +78,74 @@ const editorStyle = computed(() => {
     transform: `rotate(${shape.rotation}deg) scale(${shape.scaleX}, ${shape.scaleY})`,
   }
 })
+
+function drawRulers() {
+  if (!stage) return
+  const scale = zoom.value
+  const magnitude = 10 ** Math.floor(Math.log10(80 / scale))
+  const major = [1, 2, 5, 10].map((value) => value * magnitude).find((step) => step * scale >= 64)!
+  const minor = major / 5
+  const ratio = window.devicePixelRatio || 1
+  const axes = [
+    { canvas: topRuler.value, horizontal: true, length: stage.width(), offset: origin.value.x },
+    { canvas: leftRuler.value, horizontal: false, length: stage.height(), offset: origin.value.y },
+  ]
+  for (const { canvas, horizontal, length, offset } of axes) {
+    if (!canvas || length <= 0) continue
+    const width = horizontal ? length : rulerSize
+    const height = horizontal ? rulerSize : length
+    canvas.width = Math.round(width * ratio)
+    canvas.height = Math.round(height * ratio)
+    const context = canvas.getContext('2d')!
+    context.setTransform(ratio, 0, 0, ratio, 0, 0)
+    context.fillStyle = '#1E2024'
+    context.fillRect(0, 0, width, height)
+    context.strokeStyle = '#52565E'
+    context.fillStyle = '#8C919B'
+    context.font = '9px "DM Sans", sans-serif'
+    context.textBaseline = 'middle'
+    context.lineWidth = 1 / ratio
+    const first = Math.ceil(-offset / scale / minor)
+    const last = Math.floor((length - offset) / scale / minor)
+    for (let index = first; index <= last; index += 1) {
+      const world = index * minor
+      const position = (Math.round((offset + world * scale) * ratio) + 0.5) / ratio
+      const majorTick = index % 5 === 0
+      const tickStart = majorTick ? 11 : 16
+      context.beginPath()
+      if (horizontal) {
+        context.moveTo(position, tickStart)
+        context.lineTo(position, rulerSize)
+      } else {
+        context.moveTo(tickStart, position)
+        context.lineTo(rulerSize, position)
+      }
+      context.stroke()
+      if (!majorTick) continue
+      const label = String(Math.round(world))
+      if (horizontal) context.fillText(label, position + 4, 7)
+      else {
+        context.save()
+        context.translate(7, position - 4)
+        context.rotate(-Math.PI / 2)
+        context.fillText(label, 0, 0)
+        context.restore()
+      }
+    }
+  }
+}
+
+function updateCursor() {
+  const pointer = stage.getPointerPosition()
+  if (!cursorInside || !pointer) return
+  const point = canvasPoint(pointer)
+  emit('cursor', { x: Math.round(point.x), y: Math.round(point.y) })
+}
+
+function leaveCanvas() {
+  cursorInside = false
+  emit('cursor', null)
+}
 
 function syncSelection() {
   if (!stage) return
@@ -192,6 +265,8 @@ function updateTransform(node: Konva.Shape) {
 function applyCamera() {
   camera.setAttrs({ ...origin.value, scaleX: zoom.value, scaleY: zoom.value })
   transformer.forceUpdate()
+  drawRulers()
+  updateCursor()
 }
 
 function centerPaper() {
@@ -395,7 +470,7 @@ function setSpace(event: KeyboardEvent, pressed: boolean) {
 
 const onKeyDown = (event: KeyboardEvent) => setSpace(event, true)
 const onKeyUp = (event: KeyboardEvent) => setSpace(event, false)
-const onBlur = () => { space.value = false; cancelGesture() }
+const onBlur = () => { space.value = false; cancelGesture(); leaveCanvas() }
 
 onMounted(() => {
   stage = new Konva.Stage({ container: surface.value! })
@@ -403,13 +478,13 @@ onMounted(() => {
   camera = new Konva.Group()
   paper = new Konva.Rect({
     listening: false,
-    stroke: '#CCD8D0',
+    stroke: '#41444A',
     strokeWidth: 1,
     strokeScaleEnabled: false,
-    shadowColor: '#173A2B',
-    shadowBlur: 24,
-    shadowOpacity: 0.16,
-    shadowOffsetY: 7,
+    shadowColor: '#000000',
+    shadowBlur: 16,
+    shadowOpacity: 0.28,
+    shadowOffsetY: 4,
   })
   objects = new Konva.Group()
   transformer = new Konva.Transformer({
@@ -417,10 +492,10 @@ onMounted(() => {
     flipEnabled: false,
     ignoreStroke: true,
     keepRatio: true,
-    borderStroke: '#229478',
-    anchorStroke: '#229478',
-    anchorFill: '#FCFFFC',
-    anchorSize: 8,
+    borderStroke: '#0D99FF',
+    anchorStroke: '#0D99FF',
+    anchorFill: '#FFFFFF',
+    anchorSize: 7,
     rotateAnchorOffset: 22,
     padding: 3,
     boundBoxFunc: (previous, next) => {
@@ -428,14 +503,19 @@ onMounted(() => {
       return next
     },
   })
-  const guideStyle = { listening: false, visible: false, stroke: '#168ED0', strokeWidth: 1.4, strokeScaleEnabled: false, dash: [5, 4] }
+  const guideStyle = { listening: false, visible: false, stroke: '#0D99FF', strokeWidth: 1, strokeScaleEnabled: false, dash: [5, 4] }
   verticalGuide = new Konva.Line(guideStyle)
   horizontalGuide = new Konva.Line(guideStyle)
   camera.add(paper, objects, verticalGuide, horizontalGuide, transformer)
   layer.add(camera)
   stage.add(layer)
   stage.on('pointerdown', pointerDown)
-  stage.on('pointermove', (event) => pointerMove(event.evt.altKey))
+  stage.on('pointermove', (event) => {
+    cursorInside = true
+    pointerMove(event.evt.altKey)
+    updateCursor()
+  })
+  stage.on('pointerleave', leaveCanvas)
   stage.on('pointerclick', placeText)
   stage.on('dblclick', (event) => {
     if (props.tool !== 'select') return
@@ -451,14 +531,16 @@ onMounted(() => {
   observer = new ResizeObserver(([entry]) => {
     stage.size({ width: entry.contentRect.width, height: entry.contentRect.height })
     if (fitMode) fit()
+    else drawRulers()
   })
-  observer.observe(viewport.value!)
+  observer.observe(surface.value!)
   syncProject()
   window.addEventListener('pointerup', finishGesture)
   window.addEventListener('pointercancel', cancelGesture)
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
   window.addEventListener('blur', onBlur)
+  window.addEventListener('resize', drawRulers)
 })
 
 onBeforeUnmount(() => {
@@ -469,6 +551,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('keyup', onKeyUp)
   window.removeEventListener('blur', onBlur)
+  window.removeEventListener('resize', drawRulers)
 })
 
 watch(() => props.project, syncProject)
@@ -484,6 +567,10 @@ defineExpose({ fit, setZoom, finishEditing })
 <template>
   <section ref="viewport" class="viewport" aria-label="绘图画布" :style="{ cursor }">
     <div ref="surface" class="canvas-surface"></div>
+    <div class="artboard-label" :style="{ left: rulerSize + origin.x + 'px', top: rulerSize + origin.y - 22 + 'px' }">画布 ({{ project.width }} × {{ project.height }})</div>
+    <canvas ref="topRuler" class="ruler ruler-top" aria-label="横向像素标尺"></canvas>
+    <canvas ref="leftRuler" class="ruler ruler-left" aria-label="纵向像素标尺"></canvas>
+    <div class="ruler-corner" aria-hidden="true"></div>
     <textarea
       v-if="editing"
       ref="textInput"

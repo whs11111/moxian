@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import {
-  ArrowDownToLine, ArrowUpRight, ChevronDown, Circle, CircleHelp, Copy, FilePlus2, FolderOpen,
-  Hand, ImageDown, Layers2, Magnet, Maximize, Minus, MousePointer2, Pencil, Plus, Redo2, Scan, Slash, Square,
+  ArrowDownToLine, ArrowUpRight, ChevronDown, Circle, Copy, FilePlus2, FolderOpen,
+  Hand, Layers2, Magnet, Maximize, Minus, MousePointer2, Pencil, Plus, Redo2, Slash, Square,
   Trash2, Type, Undo2, X,
 } from 'lucide-vue-next'
 import CanvasView from './CanvasView.vue'
 import ColorField from './ColorField.vue'
 import LayerPanel from './LayerPanel.vue'
 import { exportImage, type ImageFormat } from './exportImage'
-import { blankProject, clamp, fontNames, fonts, newLayer, parseProject, shapeNames, type Layer, type Project, type Shape, type Tool } from './project'
+import { blankProject, clamp, fontNames, fonts, newLayer, parseProject, shapeNames, type Layer, type Point, type Project, type Shape, type Tool } from './project'
 
 const tools = [
   { id: 'select', label: '选择', icon: MousePointer2, key: 'V' },
@@ -38,7 +38,8 @@ const past = shallowRef<Project[]>([])
 const future = shallowRef<Project[]>([])
 const selectedId = ref<string | null>(null)
 const activeLayerId = ref(project.value.layers[0].id)
-const panel = ref<'properties' | 'layers'>('properties')
+const fileMenu = ref<HTMLDetailsElement>()
+const cursorPosition = shallowRef<Point | null>(null)
 const snap = ref(true)
 const tool = ref<Tool>('select')
 const file = ref<ProjectFile | null>(null)
@@ -281,6 +282,7 @@ async function exportToFile(format: ImageFormat) {
 }
 
 async function fileAction(action: 'open' | 'new' | 'save' | 'saveAs' | 'close') {
+  if (fileMenu.value) fileMenu.value.open = false
   if (busy.value) return
   canvas.value?.finishEditing()
   busy.value = true
@@ -318,9 +320,18 @@ function adjustZoom(factor: number) {
   canvas.value?.setZoom(Math.round(zoom.value * factor * 100) / 100)
 }
 
+function closeMenu(event: PointerEvent) {
+  if (fileMenu.value && !fileMenu.value.contains(event.target as Node)) fileMenu.value.open = false
+}
+
 function onKeyDown(event: KeyboardEvent) {
   if (event.isComposing || busy.value) return
   const key = event.key.toLowerCase()
+  if (key === 'escape' && fileMenu.value?.open) {
+    fileMenu.value.open = false
+    fileMenu.value.querySelector('summary')?.focus()
+    return
+  }
   if (event.ctrlKey || event.metaKey) {
     const actions = {
       s: () => fileAction(event.shiftKey ? 'saveAs' : 'save'),
@@ -363,12 +374,14 @@ function onKeyDown(event: KeyboardEvent) {
 
 onMounted(() => {
   window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('pointerdown', closeMenu)
   window.desktop.onCloseRequest(() => { void fileAction('close') })
 })
 
 onBeforeUnmount(() => {
   clearTimeout(messageTimer)
   window.removeEventListener('keydown', onKeyDown)
+  window.removeEventListener('pointerdown', closeMenu)
 })
 </script>
 
@@ -376,63 +389,70 @@ onBeforeUnmount(() => {
   <div class="window">
     <header class="titlebar">
       <div class="brand">
-        <div class="brand-icon"><Slash :size="20" :stroke-width="3.6" /></div>
+        <div class="brand-icon"><Slash :size="15" :stroke-width="3" /></div>
         <strong>墨线</strong>
-        <span class="brand-caption">矢量绘图</span>
       </div>
-      <div class="document-title" :title="title">
-        <span>{{ title }}</span>
-        <span v-if="dirty" class="dirty-dot" title="有未保存的更改"></span>
-      </div>
+      <details ref="fileMenu" class="file-menu">
+        <summary class="menu-trigger">文件<ChevronDown :size="11" /></summary>
+        <div class="file-menu-items" aria-label="文件操作">
+          <button aria-label="新建" :disabled="busy" @click="fileAction('new')"><FilePlus2 :size="14" /><span>新建</span><kbd>Ctrl+N</kbd></button>
+          <button aria-label="打开" :disabled="busy" @click="fileAction('open')"><FolderOpen :size="14" /><span>打开</span><kbd>Ctrl+O</kbd></button>
+          <div class="menu-divider"></div>
+          <button aria-label="保存" :disabled="busy" @click="fileAction('save')"><ArrowDownToLine :size="14" /><span>保存</span><kbd>Ctrl+S</kbd></button>
+          <button aria-label="另存为" :disabled="busy" @click="fileAction('saveAs')"><ArrowUpRight :size="14" /><span>另存为</span><kbd>Ctrl+Shift+S</kbd></button>
+        </div>
+      </details>
+      <button class="menu-trigger" :aria-expanded="showHelp" title="快捷键帮助" @click="showHelp = !showHelp">帮助</button>
     </header>
 
     <nav class="command-bar" aria-label="工程操作">
-      <div class="command-group">
-        <button class="command primary" :disabled="busy" title="新建 (Ctrl+N)" @click="fileAction('new')"><FilePlus2 :size="16" />新建</button>
-        <button class="command" :disabled="busy" title="打开 (Ctrl+O)" @click="fileAction('open')"><FolderOpen :size="17" />打开</button>
-        <button class="command" :disabled="busy" title="保存 (Ctrl+S)" @click="fileAction('save')"><ArrowDownToLine :size="16" />保存</button>
-        <button class="icon-button save-as" :disabled="busy" title="另存为 (Ctrl+Shift+S)" aria-label="另存为" @click="fileAction('saveAs')"><ChevronDown :size="15" /></button>
-      </div>
       <div class="command-group history">
-        <button class="icon-button" :disabled="busy || past.length === 0" title="撤销 (Ctrl+Z)" aria-label="撤销" @click="undo"><Undo2 :size="17" /></button>
-        <button class="icon-button" :disabled="busy || future.length === 0" title="重做 (Ctrl+Y)" aria-label="重做" @click="redo"><Redo2 :size="17" /></button>
+        <button class="icon-button" :disabled="busy || past.length === 0" title="撤销 (Ctrl+Z)" aria-label="撤销" @click="undo"><Undo2 :size="15" /></button>
+        <button class="icon-button" :disabled="busy || future.length === 0" title="重做 (Ctrl+Y)" aria-label="重做" @click="redo"><Redo2 :size="15" /></button>
       </div>
-      <div class="command-group output-tools" aria-label="图像导出">
-        <ImageDown class="export-icon" :size="17" />
-        <button class="command export-button" :disabled="busy" title="导出 PNG" aria-label="导出 PNG" @click="exportToFile('png')">PNG</button>
-        <button class="command export-button" :disabled="busy" title="导出 SVG" aria-label="导出 SVG" @click="exportToFile('svg')">SVG</button>
+      <div class="document-title" :title="title + '.moxian'">
+        <span>{{ title }}.moxian</span>
+        <span v-if="dirty" class="dirty-dot" title="有未保存的更改"></span>
       </div>
-      <div class="command-spacer"></div>
-      <button class="command snap-button" :aria-pressed="snap" title="拖动时吸附到画布和对象；按住 Alt 临时关闭" @click="snap = !snap"><Magnet :size="16" />吸附对齐</button>
-      <button class="command help-trigger" :aria-expanded="showHelp" @click="showHelp = !showHelp"><CircleHelp :size="16" />快捷键</button>
+      <div class="command-group output-tools">
+        <button class="command snap-button" :aria-pressed="snap" title="拖动时吸附到画布和对象；按住 Alt 临时关闭" @click="snap = !snap"><Magnet :size="14" />吸附</button>
+        <button class="command export-button" :disabled="busy" title="导出 PNG" aria-label="导出 PNG" @click="exportToFile('png')">导出 PNG</button>
+        <button class="command export-button" :disabled="busy" title="导出 SVG" aria-label="导出 SVG" @click="exportToFile('svg')">导出 SVG</button>
+      </div>
     </nav>
 
     <main class="editor" :inert="busy">
       <aside class="toolbox" aria-label="绘图工具">
-        <h2>绘图工具</h2>
         <button
           v-for="item in tools"
           :key="item.id"
           class="tool"
           :class="{ 'is-active': tool === item.id, 'tool-divider': item.id === 'line' }"
           :aria-pressed="tool === item.id"
+          :aria-label="item.label"
           :title="item.label + ' (' + item.key + ')'"
           @click="chooseTool(item.id)"
         >
           <component :is="item.icon" :size="18" :stroke-width="1.8" />
-          <span>{{ item.label }}</span><kbd>{{ item.key }}</kbd>
+          <kbd>{{ item.key }}</kbd>
         </button>
-        <div class="toolbox-foot">
-          <Hand :size="15" />
-          <div><b>空格 + 拖动</b><span>临时平移画布</span></div>
-        </div>
+      </aside>
+
+      <aside class="layers-sidebar" aria-label="图层面板">
+        <h2 class="sidebar-heading"><Layers2 :size="14" />图层</h2>
+        <LayerPanel
+          :layers="project.layers"
+          :objects="project.objects"
+          :active-id="activeLayer.id"
+          @create="createLayer"
+          @select="selectLayer"
+          @update="updateLayer"
+          @move="moveLayer"
+          @remove="removeLayer"
+        />
       </aside>
 
       <div class="workbench">
-        <div class="workbench-header">
-          <span><Scan :size="14" />画布</span>
-          <button class="fit-button" title="适合窗口 (Ctrl+0)" @click="canvas?.fit()"><Maximize :size="13" />适合窗口</button>
-        </div>
         <CanvasView
           ref="canvas"
           :project="project"
@@ -444,32 +464,18 @@ onBeforeUnmount(() => {
           @insert="insert"
           @update="update"
           @zoom="zoom = $event"
+          @cursor="cursorPosition = $event"
         />
         <div v-if="message" class="toast" :class="{ 'toast-error': messageIsError }" role="status">{{ message }}</div>
       </div>
 
       <aside class="inspector" aria-label="属性面板">
         <div class="inspector-heading">
-          <div class="inspector-tabs" aria-label="编辑面板">
-            <button :aria-pressed="panel === 'properties'" @click="panel = 'properties'">属性</button>
-            <button :aria-pressed="panel === 'layers'" @click="panel = 'layers'"><Layers2 :size="14" />图层</button>
-          </div>
-          <button v-if="panel === 'properties' && selected" class="icon-button" title="返回画布属性" aria-label="返回画布属性" @click="select(null)"><X :size="15" /></button>
+          <h2>属性</h2>
+          <button v-if="selected" class="icon-button" title="返回画布属性" aria-label="返回画布属性" @click="select(null)"><X :size="14" /></button>
         </div>
 
-        <LayerPanel
-          v-if="panel === 'layers'"
-          :layers="project.layers"
-          :objects="project.objects"
-          :active-id="activeLayer.id"
-          @create="createLayer"
-          @select="selectLayer"
-          @update="updateLayer"
-          @move="moveLayer"
-          @remove="removeLayer"
-        />
-
-        <template v-else-if="selected">
+        <template v-if="selected">
           <div class="object-heading">
             <component :is="tools.find((item) => item.id === selected?.kind)?.icon" :size="17" />
             <strong>{{ shapeNames[selected.kind] }}</strong>
@@ -479,7 +485,7 @@ onBeforeUnmount(() => {
           </div>
 
           <section class="property-section">
-            <h3>位置与角度</h3>
+            <h3>变换</h3>
             <div class="field-row">
               <label class="number-field"><span>X</span><input type="number" aria-label="X 坐标" :value="Number(selected.x.toFixed(1))" @change="updateNumber($event, 'x', selected.x, -4096, 4096)" /></label>
               <label class="number-field"><span>Y</span><input type="number" aria-label="Y 坐标" :value="Number(selected.y.toFixed(1))" @change="updateNumber($event, 'y', selected.y, -4096, 4096)" /></label>
@@ -494,7 +500,7 @@ onBeforeUnmount(() => {
           </section>
 
           <section v-if="selected.kind === 'text'" class="property-section">
-            <h3>文字样式</h3>
+            <h3>文字</h3>
             <label class="stacked-field">
               <span class="field-label">字体</span>
               <select :value="selected.fontFamily" @change="updateSelected({ fontFamily: ($event.target as HTMLSelectElement).value })">
@@ -504,12 +510,17 @@ onBeforeUnmount(() => {
             <label class="stacked-field"><span class="field-label">字号</span><div class="number-field"><input type="number" aria-label="字号" min="6" max="200" :value="selected.fontSize" @change="updateNumber($event, 'fontSize', selected.fontSize, 6, 200, true)" /><span>px</span></div></label>
             <ColorField label="文字颜色" :value="selected.fill" palette @change="updateSelected({ fill: $event })" />
           </section>
-          <section v-else class="property-section">
-            <h3>外观</h3>
-            <ColorField v-if="'fill' in selected" label="填充" :value="selected.fill" palette @change="updateSelected({ fill: $event })" />
-            <ColorField label="描边" :value="selected.stroke" :palette="!('fill' in selected)" @change="updateSelected({ stroke: $event })" />
+          <template v-else>
+          <section v-if="'fill' in selected" class="property-section">
+            <h3>填充</h3>
+            <ColorField label="填充颜色" :value="selected.fill" palette @change="updateSelected({ fill: $event })" />
+          </section>
+          <section class="property-section">
+            <h3>描边</h3>
+            <ColorField label="描边颜色" :value="selected.stroke" :palette="!('fill' in selected)" @change="updateSelected({ stroke: $event })" />
             <label class="stacked-field"><span class="field-label">线宽</span><div class="number-field"><input type="number" aria-label="线宽" min="1" max="40" :value="selected.strokeWidth" @change="updateNumber($event, 'strokeWidth', selected.strokeWidth, 1, 40, true)" /><span>px</span></div></label>
           </section>
+          </template>
         </template>
 
         <template v-else>
@@ -533,9 +544,11 @@ onBeforeUnmount(() => {
       <div class="status-tool"><component :is="selectedTool.icon" :size="14" /><b>{{ selectedTool.label }}</b></div>
       <span class="status-hint">{{ statusHint }}</span>
       <span class="command-spacer"></span>
+      <span class="cursor-position" aria-label="画布坐标">X {{ cursorPosition?.x ?? '—' }}<span>Y {{ cursorPosition?.y ?? '—' }}</span><span class="coordinate-unit">px</span></span>
       <span class="active-layer-status" :title="'当前图层 ' + activeLayer.name"><Layers2 :size="13" /><span>{{ activeLayer.name }}</span></span>
       <span class="object-count">{{ project.objects.length }} 个对象</span>
       <div class="zoom-controls" aria-label="画布缩放">
+        <button class="icon-button" title="适合窗口 (Ctrl+0)" aria-label="适合窗口" @click="canvas?.fit()"><Maximize :size="12" /></button>
         <button class="icon-button" title="缩小画布" aria-label="缩小画布" @click="adjustZoom(0.8)"><Minus :size="15" /></button>
         <button class="zoom-value" title="实际大小 (100%)" @click="canvas?.setZoom(1)">{{ Math.round(zoom * 100) }}%</button>
         <button class="icon-button" title="放大画布" aria-label="放大画布" @click="adjustZoom(1.25)"><Plus :size="15" /></button>
@@ -555,7 +568,7 @@ onBeforeUnmount(() => {
           <div><dt>临时关闭吸附</dt><dd><kbd>Alt + 拖动</kbd></dd></div>
           <div><dt>缩放 / 适合窗口</dt><dd><kbd>滚轮</kbd><kbd>Ctrl+0</kbd></dd></div>
         </dl>
-        <div class="help-footer"><ArrowUpRight :size="13" />工具栏右侧标有各绘图工具的快捷键</div>
+        <div class="help-footer"><ArrowUpRight :size="13" />将鼠标移到左侧工具图标上可查看名称与快捷键</div>
       </section>
     </div>
   </div>

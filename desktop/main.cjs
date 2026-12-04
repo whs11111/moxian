@@ -124,10 +124,10 @@ app.whenReady().then(() => {
     minWidth: 940,
     minHeight: 560,
     show: false,
-    backgroundColor: '#e4ebe7',
+    backgroundColor: '#191A1D',
     icon: join(__dirname, '../assets/icon.ico'),
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#182823', symbolColor: '#e1ebe4', height: 50 },
+    titleBarOverlay: { color: '#1E2024', symbolColor: '#D4D6DC', height: 38 },
     webPreferences: {
       preload: join(__dirname, 'preload.cjs'),
       sandbox: true,
