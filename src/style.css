@@ -142,6 +142,7 @@ h2, h3 { margin: 0; font-size: 12px; font-weight: 600; }
 .dirty-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); flex: none; }
 
 .editor { display: grid; grid-template-columns: 42px 200px minmax(0, 1fr) 252px; min-height: 0; }
+.editor.layers-collapsed { grid-template-columns: 42px 28px minmax(0, 1fr) 252px; }
 .toolbox, .layers-sidebar, .inspector { display: flex; flex-direction: column; background: var(--bg-panel); min-height: 0; }
 .toolbox { border-right: 1px solid var(--border); align-items: center; padding: 6px 3px; gap: 3px; overflow-y: auto; }
 .tool {
@@ -171,6 +172,11 @@ kbd { font-family: inherit; font-size: 10px; font-weight: 500; line-height: 16px
 .layers-sidebar { border-right: 1px solid var(--border); padding: 0 8px 8px; overflow: hidden; }
 .sidebar-heading, .inspector-heading { display: flex; align-items: center; gap: 7px; height: 36px; min-height: 36px; }
 .sidebar-heading { color: #C4C9D2; padding: 0 3px; }
+.sidebar-heading h2 { display: flex; align-items: center; gap: 7px; flex: 1; }
+.layer-panel-content { display: flex; flex: 1; min-height: 0; }
+.layers-toggle { width: 24px; }
+.layers-collapsed .layers-sidebar { padding: 0; }
+.layers-collapsed .sidebar-heading { justify-content: center; padding: 0; }
 .layers-panel { display: flex; flex-direction: column; gap: 5px; flex: 1; min-height: 0; }
 .layers-toolbar, .layers-actions { display: flex; align-items: center; flex: none; }
 .layers-toolbar { justify-content: space-between; height: 29px; color: var(--muted); font-size: 10px; padding-left: 3px; }
@@ -261,3 +267,4 @@ kbd { font-family: inherit; font-size: 10px; font-weight: 500; line-height: 16px
   .status-hint { display: none; }
   .command-bar { gap: 8px; }
 }
+

@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import {
   ArrowDownToLine, ArrowUpRight, ChevronDown, Circle, Copy, FilePlus2, FolderOpen,
-  Hand, Layers2, Magnet, Maximize, Minus, MousePointer2, Pencil, Plus, Redo2, Slash, Square,
+  Hand, Layers2, Magnet, Maximize, Minus, MousePointer2, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Redo2, Slash, Square,
   Trash2, Type, Undo2, X,
 } from 'lucide-vue-next'
 import CanvasView from './CanvasView.vue'
@@ -41,6 +41,7 @@ const activeLayerId = ref(project.value.layers[0].id)
 const fileMenu = ref<HTMLDetailsElement>()
 const cursorPosition = shallowRef<Point | null>(null)
 const snap = ref(true)
+const layersCollapsed = ref(false)
 const tool = ref<Tool>('select')
 const file = ref<ProjectFile | null>(null)
 const zoom = ref(1)
@@ -421,7 +422,7 @@ onBeforeUnmount(() => {
       </div>
     </nav>
 
-    <main class="editor" :inert="busy">
+    <main class="editor" :class="{ 'layers-collapsed': layersCollapsed }" :inert="busy">
       <aside class="toolbox" aria-label="绘图工具">
         <button
           v-for="item in tools"
@@ -439,17 +440,32 @@ onBeforeUnmount(() => {
       </aside>
 
       <aside class="layers-sidebar" aria-label="图层面板">
-        <h2 class="sidebar-heading"><Layers2 :size="14" />图层</h2>
-        <LayerPanel
-          :layers="project.layers"
-          :objects="project.objects"
-          :active-id="activeLayer.id"
-          @create="createLayer"
-          @select="selectLayer"
-          @update="updateLayer"
-          @move="moveLayer"
-          @remove="removeLayer"
-        />
+        <div class="sidebar-heading">
+          <h2 v-show="!layersCollapsed"><Layers2 :size="14" />图层</h2>
+          <button
+            class="icon-button layers-toggle"
+            :title="layersCollapsed ? '展开图层栏' : '收起图层栏'"
+            :aria-label="layersCollapsed ? '展开图层栏' : '收起图层栏'"
+            :aria-expanded="!layersCollapsed"
+            aria-controls="layer-panel-content"
+            @click="layersCollapsed = !layersCollapsed"
+          >
+            <PanelLeftOpen v-if="layersCollapsed" :size="15" />
+            <PanelLeftClose v-else :size="15" />
+          </button>
+        </div>
+        <div v-show="!layersCollapsed" id="layer-panel-content" class="layer-panel-content">
+          <LayerPanel
+            :layers="project.layers"
+            :objects="project.objects"
+            :active-id="activeLayer.id"
+            @create="createLayer"
+            @select="selectLayer"
+            @update="updateLayer"
+            @move="moveLayer"
+            @remove="removeLayer"
+          />
+        </div>
       </aside>
 
       <div class="workbench">

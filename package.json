@@ -1,7 +1,7 @@
 {
   "name": "moxian-editor",
   "productName": "墨线",
-  "version": "4.0.0",
+  "version": "5.0.0",
   "description": "轻量级矢量绘图与示意图编辑器",
   "author": "墨线",
   "private": true,
