@@ -1,0 +1,58 @@
+{
+  "name": "moxian-editor",
+  "productName": "墨线",
+  "version": "1.0.0",
+  "description": "轻量级矢量绘图与示意图编辑器",
+  "author": "墨线",
+  "private": true,
+  "type": "module",
+  "main": "desktop/main.cjs",
+  "scripts": {
+    "build": "vue-tsc --noEmit && vite build",
+    "start": "npm run build && electron .",
+    "package:win": "npm run build && electron-builder --win nsis --x64"
+  },
+  "devDependencies": {
+    "@fontsource/dm-sans": "5.3.0",
+    "@vitejs/plugin-vue": "6.0.11",
+    "electron": "45.3.3",
+    "electron-builder": "26.18.0",
+    "konva": "10.9.1",
+    "lucide-vue-next": "0.468.0",
+    "typescript": "5.9.3",
+    "vite": "8.3.8",
+    "vue": "3.5.45",
+    "vue-tsc": "3.3.14"
+  },
+  "build": {
+    "appId": "local.moxian.editor",
+    "directories": { "output": "release" },
+    "executableName": "Moxian",
+    "artifactName": "Moxian-Setup-${version}-${arch}.${ext}",
+    "files": [
+      "desktop/**",
+      "dist/**",
+      "assets/icon.ico",
+      "package.json"
+    ],
+    "extraResources": [
+      { "from": "node_modules/vue/LICENSE", "to": "licenses/Vue.txt" },
+      { "from": "node_modules/konva/LICENSE", "to": "licenses/Konva.txt" },
+      { "from": "node_modules/lucide-vue-next/LICENSE", "to": "licenses/Lucide.txt" },
+      { "from": "node_modules/@fontsource/dm-sans/LICENSE", "to": "licenses/DM-Sans.txt" }
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "signExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "墨线",
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "installerLanguages": ["zh_CN", "en_US"]
+    }
+  }
+}
