@@ -45,7 +45,17 @@ export interface Layer {
 
 export const fonts = ['Microsoft YaHei', 'SimSun', 'KaiTi', 'Arial', 'Georgia', 'Consolas']
 export const fontNames = ['微软雅黑', '宋体', '楷体', 'Arial', 'Georgia', 'Consolas']
-export const swatches = ['#27745D', '#175F56', '#314457', '#F5B570', '#E0A0A1', '#E9F3EB', '#FFFFFF', '#202D28']
+export const swatches = [
+  { name: '黑色', value: '#000000' },
+  { name: '白色', value: '#FFFFFF' },
+  { name: '灰色', value: '#808080' },
+  { name: '红色', value: '#FF0000' },
+  { name: '橙色', value: '#FFA500' },
+  { name: '黄色', value: '#FFFF00' },
+  { name: '绿色', value: '#008000' },
+  { name: '蓝色', value: '#0000FF' },
+  { name: '紫色', value: '#800080' },
+]
 
 export function blankProject(): Project {
   return {

@@ -53,14 +53,15 @@ function updateHex(event: Event, previous: string) {
     <div v-if="palette" class="swatches" :aria-label="label + '预设色'">
       <button
         v-for="color in swatches"
-        :key="color"
+        :key="color.value"
         type="button"
         class="swatch"
-        :style="{ background: color, color: ['#E9F3EB', '#FFFFFF', '#F5B570', '#E0A0A1'].includes(color) ? '#233C31' : 'white' }"
-        :aria-label="label + ' ' + color"
-        :aria-pressed="color === value.toUpperCase()"
-        @click="applyColor(color)"
-      ><Check v-if="color === value.toUpperCase()" :size="12" :stroke-width="2.6" /></button>
+        :style="{ background: color.value, color: ['#FFFFFF', '#FFA500', '#FFFF00'].includes(color.value) ? '#191A1D' : 'white' }"
+        :title="color.name + ' ' + color.value"
+        :aria-label="label + ' ' + color.name + ' ' + color.value"
+        :aria-pressed="color.value === value.toUpperCase()"
+        @click="applyColor(color.value)"
+      ><Check v-if="color.value === value.toUpperCase()" :size="12" :stroke-width="2.6" /></button>
     </div>
     <div v-if="recentColors.length" class="recent-colors">
       <span class="field-label">最近使用</span>
